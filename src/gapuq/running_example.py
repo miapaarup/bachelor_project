@@ -5,7 +5,7 @@ Bernoulli observations (suggested by the supervisor).
 
 The data enter only through n and the number of ones h (sufficient statistics), so a data
 set is the pair (n, h). The prior is not conjugate to the likelihood, so the posterior is
-not Gaussian and every approximation of the thesis (MCMC, VI, Laplace, SSLA, ASSLA) can be
+not Gaussian, and the plug-in, Laplace, SSLA and ASSLA predictives can be
 compared with the exact answer, which is a one-dimensional integral computed by
 quadrature.
 
@@ -29,10 +29,11 @@ All functions use NumPy/SciPy in float64; nothing depends on the network code.
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import minimize
 from scipy.special import expit, log_expit, logsumexp
 
 LOG_2PI = np.log(2 * np.pi)
+# np.trapezoid exists from NumPy 2.0; older versions call it np.trapz
+_trapezoid = getattr(np, "trapezoid", None) or np.trapz
 
 
 # ============================================================================ model
@@ -110,14 +111,14 @@ def exact_predictive_direct(model):
     """p(y* = 1 | D) = int sigmoid(theta) p(theta | D) dtheta (check of the above)."""
     t = theta_grid(model)
     post = exact_posterior(model, t)
-    return float(np.trapezoid(expit(t) * post, t))
+    return float(_trapezoid(expit(t) * post, t))
 
 
 def exact_moments(model):
     t = theta_grid(model)
     post = exact_posterior(model, t)
-    m = np.trapezoid(t * post, t)
-    v = np.trapezoid((t - m) ** 2 * post, t)
+    m = _trapezoid(t * post, t)
+    v = _trapezoid((t - m) ** 2 * post, t)
     return float(m), float(np.sqrt(v))
 
 
@@ -176,94 +177,6 @@ def laplace_probit(model):
     return float(expit(m / np.sqrt(1 + np.pi * sd ** 2 / 8)))
 
 
-# ============================================================================ variational inference
-def vi_gaussian(model, n_nodes=80):
-    """Gaussian VI: q(theta) = N(m, v) maximising the ELBO (Blei et al., 2017)
-        ELBO(m, v) = E_q[log p(D, theta)] + 1/2 log(2 pi e v).
-    The expectation is computed by Gauss-Hermite quadrature, so the ELBO and its gradient
-    (reparameterisation theta = m + sd z) are deterministic; it is optimised with BFGS over
-    (m, log sd), starting from Laplace. With one parameter, mean-field and full-covariance
-    Gaussian VI are the same. Returns m, sd, ELBO."""
-    z, w = gauss_hermite(n_nodes)
-
-    def neg_elbo_and_grad(par):
-        m, log_sd = par
-        sd = np.exp(log_sd)
-        t = m + sd * z
-        val = -(w @ model.log_joint(t) + 0.5 * (LOG_2PI + 1) + log_sd)
-        g = model.grad(t)                    # = -d log p(D, theta) / d theta
-        return val, np.array([w @ g, (w @ (g * z)) * sd - 1.0])
-
-    m0, sd0, _ = laplace(model)
-    res = minimize(neg_elbo_and_grad, x0=[m0, np.log(sd0)], jac=True, method="BFGS",
-                   options={"gtol": 1e-10})
-    # judge convergence by the gradient itself, relative to the posterior precision (the
-    # gradient's scale grows with n): this bounds the error in m at about 1e-7 Laplace sds
-    _, J = map_newton(model)
-    if np.linalg.norm(res.jac) > 1e-7 * max(1.0, J):
-        raise RuntimeError(f"VI optimisation failed: {res.message}, |grad| = {np.linalg.norm(res.jac):.1e}")
-    return float(res.x[0]), float(np.exp(res.x[1])), float(-res.fun)
-
-
-def vi_predictive(model):
-    m, sd, _ = vi_gaussian(model)
-    z, w = gauss_hermite()
-    return float(w @ expit(m + sd * z))
-
-
-# ============================================================================ HMC
-def hmc(model, n_samples=5000, n_burn=1000, n_chains=4, step_size=None, n_leapfrog=10,
-        seed=0):
-    """Hamiltonian Monte Carlo (Neal, 2011) with unit mass, U(theta) = L(theta).
-
-    Each iteration draws a momentum, takes a random number of leapfrog steps in
-    [n_leapfrog/2, n_leapfrog] (to avoid periodic trajectories, Neal 2011, Sec. 5.4.2.2)
-    and accepts with probability min(1, exp(H_old - H_new)). Chains start from
-    overdispersed points (MAP +- 3 prior sds) so that the split R-hat is meaningful.
-    The default step size is 0.3 times the Laplace sd (our choice).
-
-    Returns samples (n_chains, n_samples), the acceptance rate and the split R-hat."""
-    rng = np.random.default_rng(seed)
-    t_hat, J = map_newton(model)
-    eps = 0.3 / np.sqrt(J) if step_size is None else step_size
-    starts = t_hat + model.prior_sd * np.linspace(-3, 3, n_chains)
-    out = np.empty((n_chains, n_samples))
-    accepted = 0
-    for c in range(n_chains):
-        t = starts[c]
-        for i in range(n_burn + n_samples):
-            p0 = rng.standard_normal()
-            t_new, p = t, p0
-            n_steps = rng.integers(max(1, n_leapfrog // 2), n_leapfrog + 1)
-            p -= 0.5 * eps * model.grad(t_new)
-            for k in range(n_steps):
-                t_new += eps * p
-                if k < n_steps - 1:
-                    p -= eps * model.grad(t_new)
-            p -= 0.5 * eps * model.grad(t_new)
-            log_r = (model.neg_log_joint(t) + 0.5 * p0 ** 2) - (model.neg_log_joint(t_new) + 0.5 * p ** 2)
-            if np.log(rng.uniform()) < log_r:
-                t = t_new
-                accepted += i >= n_burn
-            if i >= n_burn:
-                out[c, i - n_burn] = t
-    return out, accepted / (n_chains * n_samples), split_rhat(out)
-
-
-def split_rhat(chains):
-    """Split R-hat (Gelman et al., 2013, Bayesian Data Analysis, Sec. 11.4)."""
-    half = chains.shape[1] // 2
-    s = np.concatenate([chains[:, :half], chains[:, half:2 * half]])
-    m, n = s.shape
-    B = n * s.mean(1).var(ddof=1)
-    W = s.var(1, ddof=1).mean()
-    return float(np.sqrt(((n - 1) / n * W + B / n) / W))
-
-
-def hmc_predictive(samples):
-    return float(expit(samples).mean())
-
-
 # ============================================================================ SSLA / ASSLA
 def ssla_terms(model, y):
     """Unnormalised log p_SSLA(y* = y | D) (Rodemann et al., eq. 12), split into
@@ -313,18 +226,11 @@ METHODS = {
     "plug-in": plugin,
     "Laplace": laplace_predictive,
     "Laplace (probit)": laplace_probit,
-    "VI": vi_predictive,
     "SSLA": ssla,
     "ASSLA": assla,
 }
 
 
-def all_predictives(model, with_hmc=True, seed=0):
+def all_predictives(model):
     """p(y* = 1 | D) for every method, as a dict."""
-    out = {name: f(model) for name, f in METHODS.items()}
-    if with_hmc:
-        s, acc, rhat = hmc(model, seed=seed)
-        out["HMC"] = hmc_predictive(s)
-        out["HMC acceptance"] = acc
-        out["HMC split R-hat"] = rhat
-    return out
+    return {name: f(model) for name, f in METHODS.items()}

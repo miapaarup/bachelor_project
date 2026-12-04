@@ -89,26 +89,9 @@ def test_plugin_is_overconfident():
     assert 0.5 < re.exact_predictive(m) < re.plugin(m)
 
 
-def test_vi_elbo_below_evidence():
-    m = re.ScalarBernoulli(3, 2)
-    _, _, elbo = re.vi_gaussian(m)
-    assert elbo <= re.log_evidence(m) + 1e-12
-
-
 def test_laplace_quadrature_matches_scipy():
     m = re.ScalarBernoulli(1, 1)
     mu, sd, _ = re.laplace(m)
     ref, _ = quad(lambda t: expit(t) * np.exp(-0.5 * ((t - mu) / sd) ** 2) / (sd * np.sqrt(2 * np.pi)),
                   -np.inf, np.inf)
     assert re.laplace_predictive(m) == pytest.approx(ref, abs=1e-10)
-
-
-def test_hmc_matches_exact_posterior():
-    m = re.ScalarBernoulli(1, 1)
-    s, acc, rhat = re.hmc(m, n_samples=4000, n_burn=500, seed=1)
-    mean, sd = re.exact_moments(m)
-    assert rhat < 1.01
-    assert acc > 0.8
-    # Monte Carlo tolerance: about 5 standard errors for 16,000 correlated draws
-    assert s.mean() == pytest.approx(mean, abs=0.05)
-    assert s.std() == pytest.approx(sd, rel=0.05)

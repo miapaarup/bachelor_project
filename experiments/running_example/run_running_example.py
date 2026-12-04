@@ -6,11 +6,11 @@
 
 Outputs in results/running_example/ (or --out):
     re_bayes.pdf           prior, likelihood and posterior (Bayes' rule)
-    re_approximations.pdf  HMC, VI and Laplace against the exact posterior
+    re_laplace.pdf         Laplace approximation against the exact posterior
     re_n_plus_1.pdf        posterior for n and n+1 (y* = 0 and 1); SSLA and ASSLA terms
     re_predictive.pdf      p(y*=1 | D) of every method minus the exact one, against n
     table.csv, table.tex   p(y*=1 | D) per method for a few data sets
-    summary.json           all numbers, incl. HMC diagnostics
+    summary.json           all numbers
 Each figure is also saved as .png.
 """
 import argparse
@@ -20,21 +20,18 @@ import sys
 
 import matplotlib.pyplot as plt
 import numpy as np
-from scipy.special import expit
 from scipy.stats import norm
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "src"))
 from gapuq import running_example as re  # noqa: E402
 
-# Colours and line styles as in Experiments 1-2 (decisions log), plus three new ones
+# Colours and line styles as in Experiments 1-2 (decisions log), plus Laplace
 STYLE = {
     "exact":    dict(color="#3C1361", ls="-",  lw=1.8),
     "SSLA":     dict(color="#E91E63", ls="--", lw=1.6),
     "ASSLA":    dict(color="#9575CD", ls=":",  lw=2.0),
     "plug-in":  dict(color="#F48FB1", ls="-.", lw=1.6),
     "Laplace":  dict(color="#3B7DD8", ls="--", lw=1.6),
-    "VI":       dict(color="#6FA8DC", ls=(0, (5, 1, 1, 1)), lw=1.6),
-    "HMC":      dict(color="#B39DDB"),
 }
 C_PRIOR, C_LIK = "#F48FB1", "#3B7DD8"
 
@@ -84,30 +81,21 @@ def fig_bayes(models, out):
     save(fig, out, "re_bayes")
 
 
-# ------------------------------------------------------------------ figure 2: approximations
-def fig_approximations(m, out, hmc_samples):
+# ------------------------------------------------------------------ figure 2: Laplace
+def fig_laplace(m, out):
     t = theta_range(m)
-    exact = re.exact_posterior(m, t)
     lap_m, lap_sd, _ = re.laplace(m)
-    vi_m, vi_sd, _ = re.vi_gaussian(m)
-    fig, axes = plt.subplots(1, 3, figsize=(9.5, 2.5), sharey=True)
-    axes[0].hist(hmc_samples.ravel(), bins=80, density=True, color=STYLE["HMC"]["color"],
-                 alpha=0.7, label="HMC samples")
-    axes[1].plot(t, norm.pdf(t, vi_m, vi_sd), **STYLE["VI"], label=r"VI $q(\theta)$")
-    axes[2].plot(t, norm.pdf(t, lap_m, lap_sd), **STYLE["Laplace"],
-                 label=r"Laplace $\mathcal{N}(\hat\theta, J^{-1})$")
-    axes[2].axvline(lap_m, color="0.5", lw=0.6)
-    axes[2].text(lap_m, 0.02, r" $\hat\theta$", color="0.4", fontsize=9)
-    titles = ["(a) MCMC (HMC)", "(b) Variational inference", "(c) Laplace"]
-    for ax, title in zip(axes, titles):
-        ax.plot(t, exact, **STYLE["exact"], label="exact posterior")
-        ax.set_title(title, fontsize=10)
-        ax.set_xlabel(r"$\theta$")
-        ax.legend(frameon=False, fontsize=7.5, loc="upper left")
-        ax.set_ylim(0, None)
-    axes[0].set_ylabel("density")
+    fig, ax = plt.subplots(figsize=(4.2, 2.6))
+    ax.plot(t, re.exact_posterior(m, t), **STYLE["exact"], label="exact posterior")
+    ax.plot(t, norm.pdf(t, lap_m, lap_sd), **STYLE["Laplace"],
+            label=r"Laplace $\mathcal{N}(\hat\theta, J^{-1})$")
+    ax.axvline(lap_m, color="0.5", lw=0.6)
+    ax.text(lap_m, 0.005, r" $\hat\theta$", color="0.4", fontsize=9)
+    ax.set_xlabel(r"$\theta$"); ax.set_ylabel("density"); ax.set_ylim(0, None)
+    ax.set_title(data_label(m), fontsize=10)
+    ax.legend(frameon=False, fontsize=7.5, loc="upper left")
     fig.tight_layout()
-    save(fig, out, "re_approximations")
+    save(fig, out, "re_laplace")
 
 
 # ------------------------------------------------------------------ figure 3: n and n+1
@@ -163,7 +151,7 @@ def predictive_vs_n(prior_sd, frac=0.8, ns=(5, 10, 20, 50, 100, 200, 500, 1000))
 def fig_predictive(rows, out):
     ns = np.array([r["n"] for r in rows])
     fig, ax = plt.subplots(figsize=(5.2, 2.9))
-    for k in ["plug-in", "ASSLA", "Laplace", "VI", "SSLA"]:
+    for k in ["plug-in", "ASSLA", "Laplace", "SSLA"]:
         ax.plot(ns, [r[k] - r["exact"] for r in rows], marker="o", ms=3, **STYLE[k], label=k)
     ax.axhline(0, **STYLE["exact"], label="exact")
     ax.set_xscale("log")
@@ -175,21 +163,20 @@ def fig_predictive(rows, out):
 
 
 # ------------------------------------------------------------------ table
-def table(datasets, prior_sd, seed):
+def table(datasets, prior_sd):
     rows = []
     for n, h in datasets:
         m = re.ScalarBernoulli(n, h, prior_sd)
-        rows.append({"n": n, "h": h, **re.all_predictives(m, with_hmc=True, seed=seed)})
+        rows.append({"n": n, "h": h, **re.all_predictives(m)})
     return rows
 
 
 def write_table(rows, out):
-    cols = ["exact", "plug-in", "Laplace", "Laplace (probit)", "VI", "HMC", "SSLA", "ASSLA"]
+    cols = ["exact", "plug-in", "Laplace", "Laplace (probit)", "SSLA", "ASSLA"]
     with open(os.path.join(out, "table.csv"), "w") as f:
-        f.write("n,h," + ",".join(cols) + ",HMC acceptance,HMC split R-hat\n")
+        f.write("n,h," + ",".join(cols) + "\n")
         for r in rows:
-            f.write(f"{r['n']},{r['h']}," + ",".join(f"{r[c]:.4f}" for c in cols)
-                    + f",{r['HMC acceptance']:.3f},{r['HMC split R-hat']:.4f}\n")
+            f.write(f"{r['n']},{r['h']}," + ",".join(f"{r[c]:.4f}" for c in cols) + "\n")
     with open(os.path.join(out, "table.tex"), "w") as f:
         f.write("\\begin{tabular}{rr " + "c" * len(cols) + "}\n\\toprule\n")
         f.write("$n$ & $h$ & " + " & ".join(cols) + " \\\\\n\\midrule\n")
@@ -204,25 +191,22 @@ def main():
     ap.add_argument("--prior-sd", type=float, default=3.0)
     ap.add_argument("--n", type=int, default=1, help="data set of the running example")
     ap.add_argument("--h", type=int, default=1, help="number of ones in it")
-    ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--out", default=os.path.join("results", "running_example"))
     args = ap.parse_args()
     os.makedirs(args.out, exist_ok=True)
 
     m = re.ScalarBernoulli(args.n, args.h, args.prior_sd)
-    samples, acc, rhat = re.hmc(m, seed=args.seed)
     print(f"Running example: {data_label(m)}, prior N(0, {args.prior_sd}^2)")
-    print(f"  HMC: acceptance {acc:.3f}, split R-hat {rhat:.4f}")
 
     fig_bayes([m, re.ScalarBernoulli(10, 8, args.prior_sd)], args.out)
-    fig_approximations(m, args.out, samples)
+    fig_laplace(m, args.out)
     fig_n_plus_1(m, args.out)
     rows_n = predictive_vs_n(args.prior_sd)
     fig_predictive(rows_n, args.out)
 
     datasets = [(args.n, args.h), (3, 2), (10, 8), (100, 80)]
     datasets = list(dict.fromkeys(datasets))           # drop a duplicate of the main one
-    rows = table(datasets, args.prior_sd, args.seed)
+    rows = table(datasets, args.prior_sd)
     write_table(rows, args.out)
 
     t_hat, J = re.map_newton(m)
@@ -230,7 +214,7 @@ def main():
         "prior_sd": args.prior_sd, "n": args.n, "h": args.h,
         "theta_hat": t_hat, "J": J, "laplace_sd": 1 / np.sqrt(J),
         "exact_posterior_mean_sd": re.exact_moments(m),
-        "vi_mean_sd_elbo": re.vi_gaussian(m), "log_evidence": re.log_evidence(m),
+        "log_evidence": re.log_evidence(m),
         "ssla_terms": {y: re.ssla_terms(m, y) for y in (0, 1)},
         "assla_terms": {y: re.assla_terms(m, y) for y in (0, 1)},
         "table": rows, "predictive_vs_n": rows_n,
@@ -241,7 +225,7 @@ def main():
     print("\n  p(y*=1 | D):")
     for r in rows:
         print(f"  n={r['n']:>3} h={r['h']:>3}: " + "  ".join(
-            f"{k} {r[k]:.4f}" for k in ["exact", "plug-in", "Laplace", "VI", "HMC", "SSLA", "ASSLA"]))
+            f"{k} {r[k]:.4f}" for k in ["exact", "plug-in", "Laplace", "SSLA", "ASSLA"]))
     print(f"\nOutputs in {args.out}")
 
 
