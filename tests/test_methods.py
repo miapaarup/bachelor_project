@@ -105,6 +105,35 @@ def test_linear_ssla_is_exact_at_candidates():
     assert np.allclose(centred(lp), centred(exact), atol=0.05), np.abs(centred(lp) - centred(exact)).max()
 
 
+def test_linear_ssla_exact_with_prior_in_or_out():
+    """In a linear model the curvature does not depend on y, so leaving the prior out of
+    the curvature (default) or putting it in (Algorithm 1) gives the same, exact SSLA."""
+    post, theta, X_test, m, s, cands = linear_setup()
+    exact = centred(norm.logpdf(cands, m[:, None], s[:, None]))
+    for cp in (False, True):
+        lp = ssla.log_ppd(post, theta, X_test, cands, refit_steps=1000, curvature_prior=cp)
+        assert np.allclose(centred(lp), exact, atol=0.05), (cp, np.abs(centred(lp) - exact).max())
+
+
+def test_ssla_curvature_versions_share_refits():
+    """Scoring several curvature versions from one set of refits (Experiment 2a) gives the
+    same log-densities as separate runs."""
+    post, theta, X_test, _, _, cands = linear_setup()
+    versions = [(False, 1e-6), (False, 1e-4), (True, 0.0)]
+    multi = ssla.log_ppd(post, theta, X_test, cands, refit_steps=200, curvatures=versions)
+    for cp, jit in versions:
+        single = ssla.log_ppd(post, theta, X_test, cands, refit_steps=200,
+                              curvature_prior=cp, jitter=jit)
+        assert np.allclose(multi[(cp, jit)], single), (cp, jit)
+
+
+def test_assla_is_plugin_with_prior_in_or_out():
+    post, theta, X_test, m, _, cands = linear_setup()
+    for cp in (False, True):
+        lp = assla.log_ppd(post, theta, X_test, cands, curvature_prior=cp)
+        assert np.allclose(centred(lp), centred(norm.logpdf(cands, m[:, None], 0.1))), cp
+
+
 def test_linear_model_closed_form():
     """Experiment 1's model: MAP, refits and SSLA in closed form, against the exact
     Bayesian predictive (and ASSLA against the plug-in)."""

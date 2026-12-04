@@ -169,12 +169,14 @@ def make_figures(problem, d, outdir):
 CANDIDATE_METHODS = ("assla", "ssla")    # methods evaluated at candidate values
 
 
-def run_methods(methods, post, theta, x_eval, cand_kw, threads, hmc_kw):
+def run_methods(methods, post, theta, x_eval, cand_kw, threads, hmc_kw, ssla_kw=None):
     torch.set_num_threads(threads)        # avoid workers competing for the same cores
     out = {}
     for m in methods:
         t0 = time.time()
         kw = cand_kw if m in CANDIDATE_METHODS else {}
+        if m == "ssla":
+            kw = {**kw, **(ssla_kw or {})}
         if m == "hmc":
             kw = hmc_kw
         if m in ("ssla", "hmc"):
@@ -258,16 +260,38 @@ def main():
     ap.add_argument("--n-candidates", type=int, default=GRID_N, help="ASSLA/SSLA (authors: 20)")
     ap.add_argument("--candidate-scale", type=float, default=GRID_SCALE,
                     help="candidate range in sd of the training targets (authors: 1.96)")
+    ap.add_argument("--refit-steps", type=int, default=1000,
+                    help="SSLA: Adam steps per refit (checked in Experiment 2a)")
+    ap.add_argument("--curvature-prior", action="store_true",
+                    help="ASSLA/SSLA: add the prior to the curvature (Algorithm 1). Default: "
+                         "curvature of the log-likelihood only + jitter (derivation and "
+                         "authors' code)")
+    ap.add_argument("--jitter", type=float, default=1e-6,
+                    help="ASSLA/SSLA: jitter added to the curvature when the prior is left out "
+                         "(authors' code: 1e-6)")
     args = ap.parse_args()
 
     problem = PROBLEMS[args.problem]
     net = MLP(n_in=1, n_hidden=args.hidden)
     outdir = os.path.join(ROOT, "results", "toy", problem.name)
+    # the folder name only records SSLA settings that differ from the defaults, so that a
+    # rerun of SSLA with the default settings lands in (and updates) the existing folder
+    extra = ""
+    if args.refit_steps != 1000:
+        extra += f"_steps{args.refit_steps}"
+    if args.curvature_prior:
+        extra += "_curvprior"
+    elif args.jitter != 1e-6:
+        extra += f"_jitter{args.jitter:g}"
     resdir = os.path.join(outdir, f"{args.density}_n{args.n_candidates}"
-                                  f"_scale{args.candidate_scale:g}_seeds{args.seeds}")
+                                  f"_scale{args.candidate_scale:g}_seeds{args.seeds}{extra}")
     os.makedirs(resdir, exist_ok=True)
     cand_kw = {"n_candidates": args.n_candidates, "scale": args.candidate_scale,
-               "density": args.density}
+               "density": args.density, "curvature_prior": args.curvature_prior,
+               "jitter": args.jitter}
+    ssla_kw = {"refit_steps": args.refit_steps}
+    curv_text = ("prior in the curvature (Algorithm 1)" if args.curvature_prior else
+                 f"curvature of the log-likelihood only + jitter {args.jitter:g}")
     pred_path = os.path.join(resdir, "predictions.npz")
     if args.plot_only:
         if not os.path.exists(pred_path):
@@ -301,7 +325,8 @@ def main():
     hmc_kw = {"step_range": tuple(args.hmc_step), "leapfrog_range": tuple(args.hmc_leapfrog),
               "n_burn": args.hmc_burn, "n_keep": args.hmc_keep, "thin": args.hmc_thin,
               "n_chains": args.hmc_chains, "mass": args.hmc_mass}
-    jobs = [(args.methods, r["post"], r["theta"], x_eval, cand_kw, threads, hmc_kw) for r in runs]
+    jobs = [(args.methods, r["post"], r["theta"], x_eval, cand_kw, threads, hmc_kw, ssla_kw)
+            for r in runs]
     if args.workers > 1:
         with ProcessPoolExecutor(args.workers) as ex:
             results = list(ex.map(run_methods, *zip(*jobs)))
@@ -343,7 +368,8 @@ def main():
     head = f"{'method':20s} {'region':8s} " + " ".join(f"{c:>15s}" for c in cols)
     lines = [f"Problem: {problem.description}",
              f"ASSLA/SSLA candidates: n = {args.n_candidates}, range ±{args.candidate_scale:g} "
-             f"sd of the training targets, density: {args.density}",
+             f"sd of the training targets, density: {args.density}; {curv_text}; "
+             f"SSLA refit steps: {args.refit_steps}",
              f"{args.seeds} seeds; mean ± sd over seeds. Coverage and loglik (held-out log-likelihood, higher is better) "
              "are exact expectations under the true distribution.", "", head, "-" * len(head)]
     for m in methods:
@@ -356,6 +382,7 @@ def main():
         fh.write(text + "\n")
     with open(os.path.join(resdir, "summary.json"), "w") as fh:
         json.dump({"problem": problem.description, "seeds": args.seeds, "candidates": cand_kw,
+                   "ssla": ssla_kw,
                    "summary": summary, "candidate_diagnostics": diagnostics,
                    "map": [r["info"] for r in runs]}, fh, indent=2)
 
