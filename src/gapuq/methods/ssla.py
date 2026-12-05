@@ -11,10 +11,12 @@ For a test input x and a candidate value y:
      The first bracket contains the likelihood and prior terms of eq. 12. J and J_y are
      generalised Gauss-Newton (GGN) curvatures of the data before and after adding (x, y).
 
-Curvature (see train.curvature_from_jacobian): by default the curvature of the
-log-likelihood only, plus a small jitter, as in the derivation (the prior enters only
-through its values, which gives the paper's "prior modularity") and the authors' code.
-curvature_prior=True adds the prior, as in Algorithm 1. The refit objective L_y includes
+Curvature (see train.curvature_from_jacobian): by default (curvature_prior=True) the GGN
+of the log-posterior, i.e. with the prior, as in Algorithm 1. curvature_prior=False gives
+the curvature of the log-likelihood only plus a small jitter, as in the derivation (prior
+only through its values: the paper's "prior modularity") and the authors' code. In a
+network with more weights than data points that version depends on the jitter
+(Experiment 2a), so the prior is included by default. The refit objective L_y includes
 the prior (MAP refit), as in the authors' code.
 
 Algorithm 1 read literally refits once, at the network's own prediction y_hat; that would
@@ -46,7 +48,7 @@ NAME = "SSLA"
 
 
 def log_ppd(post, theta, X_test, cands, refit_steps=1000, lr=1e-3, batch=400, progress=False,
-            curvature_prior=False, jitter=1e-6, curvatures=None):
+            curvature_prior=True, jitter=1e-6, curvatures=None):
     """Unnormalised log-density at the candidates (NumPy), shape (n_test, n).
 
     curvatures: optional list of (curvature_prior, jitter) pairs. If given, every version
@@ -108,7 +110,7 @@ def log_ppd(post, theta, X_test, cands, refit_steps=1000, lr=1e-3, batch=400, pr
 
 def predict(post, theta, X_test, n_candidates=GRID_N, scale=GRID_SCALE, density="grid",
             refit_steps=1000, lr=1e-3, batch=400, progress=False,
-            curvature_prior=False, jitter=1e-6):
+            curvature_prior=True, jitter=1e-6):
     y_hat = post.net.predict(theta, X_test)
     cands = neighborhood_candidates(y_hat, post.y.numpy(), n=n_candidates, scale=scale)
     lp = log_ppd(post, theta, X_test, cands, refit_steps=refit_steps, lr=lr, batch=batch,

@@ -11,9 +11,10 @@ curvature of the pseudo-observation (x, y), with g = d f(x) / d theta, as in Sec
 the paper and the authors' code. By the matrix determinant lemma,
 Delta_J = log(1 + g^T J^-1 g / sigma^2).
 
-By default J is the curvature of the log-likelihood only (plus a small jitter), as in the
-derivation and the authors' code; curvature_prior=True adds the prior (Algorithm 1). See
-train.curvature_from_jacobian. Either way Delta_J does not depend on y, so it cancels when
+By default (curvature_prior=True) J includes the prior, as in Algorithm 1. With
+curvature_prior=False it is the curvature of the log-likelihood only plus a small jitter, as
+in the derivation and the authors' code; Experiment 2a showed that in a network this makes
+the result depend on the jitter. See train.curvature_from_jacobian. Either way Delta_J does not depend on y, so it cancels when
 the density is normalised and ASSLA equals the plug-in.
 
 Candidates follow the authors' code; see candidates.py for how the log-densities at
@@ -28,7 +29,7 @@ from ..candidates import GRID_N, GRID_SCALE, neighborhood_candidates, to_predict
 NAME = "ASSLA"
 
 
-def curvature_term(post, theta, X_test, curvature_prior=False, jitter=1e-6):
+def curvature_term(post, theta, X_test, curvature_prior=True, jitter=1e-6):
     """-1/2 Delta_J per test input (NumPy): -1/2 (log|J + g g^T / sigma^2| - log|J|)."""
     G, _ = post.net.jacobian(theta, X_test)
     J = post.curvature(theta, curvature_prior, jitter)
@@ -36,7 +37,7 @@ def curvature_term(post, theta, X_test, curvature_prior=False, jitter=1e-6):
     return -0.5 * torch.log1p(quad / post.noise_sd ** 2).detach().numpy()
 
 
-def log_ppd(post, theta, X_test, cands, curvature_prior=False, jitter=1e-6):
+def log_ppd(post, theta, X_test, cands, curvature_prior=True, jitter=1e-6):
     """Unnormalised log-density at the candidates (NumPy), shape (n_test, n)."""
     f = post.net.predict(theta, X_test)
     delta_l = -0.5 * (cands - f[:, None]) ** 2 / post.noise_sd ** 2
@@ -44,7 +45,7 @@ def log_ppd(post, theta, X_test, cands, curvature_prior=False, jitter=1e-6):
 
 
 def predict(post, theta, X_test, n_candidates=GRID_N, scale=GRID_SCALE, density="grid",
-            curvature_prior=False, jitter=1e-6):
+            curvature_prior=True, jitter=1e-6):
     y_hat = post.net.predict(theta, X_test)
     cands = neighborhood_candidates(y_hat, post.y.numpy(), n=n_candidates, scale=scale)
     return to_predictive(cands, log_ppd(post, theta, X_test, cands, curvature_prior, jitter),

@@ -83,6 +83,8 @@ def setting(key, value):
     s = dict(BASE, **{key: value})
     if key == "curvature_prior" and value:
         s["jitter"] = 0.0
+    if key == "jitter":                # the jitter study is always about leaving the prior out
+        s["curvature_prior"] = False
     return s
 
 
@@ -288,11 +290,17 @@ def main():
     ap.add_argument("--workers", type=int, default=1, help="seeds run in parallel")
     ap.add_argument("--report-only", action="store_true",
                     help="only make the table and figure from saved refits")
+    ap.add_argument("--base-prior-in", action="store_true",
+                    help="use the prior in the curvature as the baseline (Algorithm 1) for all "
+                         "studies; all curvature versions are saved with every refit, so this "
+                         "also works with --report-only. Results go to sensitivity_prior_in/")
     args = ap.parse_args()
+    if args.base_prior_in:
+        BASE.update(curvature_prior=True, jitter=0.0)
 
     problem = PROBLEMS[args.problem]
     outdir = os.path.join(ROOT, "results", "toy", problem.name)
-    resdir = os.path.join(outdir, "sensitivity")
+    resdir = os.path.join(outdir, "sensitivity_prior_in" if args.base_prior_in else "sensitivity")
     os.makedirs(resdir, exist_ok=True)
     seeds = list(range(args.first_seed, args.first_seed + args.seeds))
     studies = [st for st in STUDIES if st in args.study]

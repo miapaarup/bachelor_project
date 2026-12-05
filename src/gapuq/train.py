@@ -46,26 +46,27 @@ class Posterior:
         J, _ = self.net.jacobian(theta, self.X)
         return J.T @ J / self.noise_sd ** 2 + torch.diag(1 / self.prior_var)
 
-    def curvature(self, theta, curvature_prior=False, jitter=1e-6):
+    def curvature(self, theta, curvature_prior=True, jitter=1e-6):
         """Curvature used by ASSLA and SSLA: see curvature_from_jacobian."""
         J, _ = self.net.jacobian(theta, self.X)
         return curvature_from_jacobian(J, self.noise_sd, self.prior_var, curvature_prior, jitter)
 
 
-def curvature_from_jacobian(J, noise_sd, prior_var, curvature_prior=False, jitter=1e-6):
+def curvature_from_jacobian(J, noise_sd, prior_var, curvature_prior=True, jitter=1e-6):
     """GGN curvature from output Jacobians J, shape (..., N, P).
 
-    curvature_prior=False (default, ASSLA and SSLA): curvature of the log-likelihood only,
+    curvature_prior=True (default): curvature of the log-posterior, J^T J / sigma^2 + diag(1 / v),
+        as in Algorithm 1 of the paper and in classical Laplace (post.ggn). Experiment 2a
+        showed that the alternative below depends on the jitter in a network.
+
+    curvature_prior=False: curvature of the log-likelihood only,
         J^T J / sigma^2 + jitter * I.
     This follows the derivation of Rodemann et al. (a Laplace expansion of the
     log-likelihood, with the prior entering only through its values, which gives the
     "prior modularity") and the authors' code (Fisher/GGN without the prior). With more
     weights than data points J^T J is singular, so a small jitter is added, as in the
     authors' code (1e-6). The jitter acts like a very weak prior in the directions the
-    data do not determine; Experiment 2a checks that results do not depend on it.
-
-    curvature_prior=True: curvature of the log-posterior, J^T J / sigma^2 + diag(1 / v),
-        as in Algorithm 1 of the paper and in classical Laplace (post.ggn)."""
+    data do not determine."""
     G = J.transpose(-1, -2) @ J / noise_sd ** 2
     if curvature_prior:
         return G + torch.diag(1 / torch.as_tensor(prior_var, dtype=G.dtype))

@@ -262,10 +262,10 @@ def main():
                     help="candidate range in sd of the training targets (authors: 1.96)")
     ap.add_argument("--refit-steps", type=int, default=1000,
                     help="SSLA: Adam steps per refit (checked in Experiment 2a)")
-    ap.add_argument("--curvature-prior", action="store_true",
-                    help="ASSLA/SSLA: add the prior to the curvature (Algorithm 1). Default: "
-                         "curvature of the log-likelihood only + jitter (derivation and "
-                         "authors' code)")
+    ap.add_argument("--curvature-prior-out", action="store_true",
+                    help="ASSLA/SSLA: leave the prior out of the curvature (derivation and "
+                         "authors' code; needs a jitter). Default: prior in (Algorithm 1), "
+                         "chosen in Experiment 2a")
     ap.add_argument("--jitter", type=float, default=1e-6,
                     help="ASSLA/SSLA: jitter added to the curvature when the prior is left out "
                          "(authors' code: 1e-6)")
@@ -279,19 +279,17 @@ def main():
     extra = ""
     if args.refit_steps != 1000:
         extra += f"_steps{args.refit_steps}"
-    if args.curvature_prior:
-        extra += "_curvprior"
-    elif args.jitter != 1e-6:
-        extra += f"_jitter{args.jitter:g}"
+    if args.curvature_prior_out:
+        extra += f"_priorout_jitter{args.jitter:g}"
     resdir = os.path.join(outdir, f"{args.density}_n{args.n_candidates}"
                                   f"_scale{args.candidate_scale:g}_seeds{args.seeds}{extra}")
     os.makedirs(resdir, exist_ok=True)
     cand_kw = {"n_candidates": args.n_candidates, "scale": args.candidate_scale,
-               "density": args.density, "curvature_prior": args.curvature_prior,
+               "density": args.density, "curvature_prior": not args.curvature_prior_out,
                "jitter": args.jitter}
     ssla_kw = {"refit_steps": args.refit_steps}
-    curv_text = ("prior in the curvature (Algorithm 1)" if args.curvature_prior else
-                 f"curvature of the log-likelihood only + jitter {args.jitter:g}")
+    curv_text = (f"curvature of the log-likelihood only + jitter {args.jitter:g}"
+                 if args.curvature_prior_out else "prior in the curvature (Algorithm 1)")
     pred_path = os.path.join(resdir, "predictions.npz")
     if args.plot_only:
         if not os.path.exists(pred_path):
