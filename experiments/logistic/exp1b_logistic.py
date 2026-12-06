@@ -150,8 +150,5 @@ for n in NS:
         ll = [eloglik(R[m])[:, mask].mean() for m in METHODS]
         print(f"{n:4d} {name:8s}| " + " ".join(f"{e:.4f}" for e in err) + " | " + " ".join(f"{l:.3f}" for l in ll))
 print("max |assla - plugin| over everything:",
-      max(np.abs(results[
-
-
-
-
+      max(np.abs(results[n]["assla"] - results[n]["plugin"]).max() for n in NS))
+print("saved", OUT / "exp1b_results.npz")
