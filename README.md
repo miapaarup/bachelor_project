@@ -6,7 +6,8 @@ uncertainty that grows where training data is missing?
 
 The setup follows Foong et al. (2019), *"In-Between" Uncertainty in Bayesian Neural
 Networks*: regression problems with gaps in the input data, evaluated **in the data**,
-**between** the data clusters and **outside** them, against a long-run HMC reference.
+**between** the data clusters and **outside** them, and compared with linearised Laplace
+and Hamiltonian Monte Carlo (HMC).
 
 ## Structure
 
@@ -14,7 +15,9 @@ Networks*: regression problems with gaps in the input data, evaluated **in the d
 src/gapuq/
     data.py          toy problems (true function, clusters, noise) and region labels
     mlp.py           1-hidden-layer tanh network (PyTorch): forward, Jacobian via autograd, prior
-    linear.py        Bayesian linear regression (Experiment 1), same interface, closed form
+    linear.py        Bayesian linear regression (Experiment 1a), same interface, closed form
+    running_example.py  one-parameter logistic running example of the theory chapter
+    uci.py           UCI data, gap splits, hyperparameter search and MAP training (Experiment 3)
     train.py         posterior (loss, gradient, GGN) and MAP training with Adam (PyTorch)
     predictive.py    containers for predictive distributions (mean, sd, intervals)
     candidates.py    ASSLA/SSLA: candidate values, and normalising on a grid (or the authors' KDE)
@@ -24,14 +27,24 @@ src/gapuq/
         laplace.py   linearised Laplace (GLM predictive, full GGN, all weights)
         assla.py     ASSLA (Algorithm 2 / Section 4), Gauss-Newton curvature
         ssla.py      SSLA (eq. 12), retrains per candidate y, Gauss-Newton curvature
-        hmc.py       HMC reference (hamiltorch), settings of Foong et al. (2019), App. D
+        hmc.py       HMC comparison (hamiltorch), settings of Foong et al. (2019), App. D
+experiments/running_example/
+    run_running_example.py  running example of the theory chapter (figures)
 experiments/blr/
-    run_blr.py       Experiment 1: Bayesian linear regression (exact, SSLA, ASSLA, plug-in)
+    run_blr.py       Experiment 1a: Bayesian linear regression (exact, SSLA, ASSLA, plug-in)
+experiments/logistic/
+    exp1b_logistic.py  Experiment 1b: Bayesian logistic regression (exact, Laplace, SSLA, ASSLA, plug-in)
+    exp1b_plot.py    figure for Experiment 1b
 experiments/toy/
     run_toy.py       Experiment 2: trains the networks, runs the methods, writes tables and figures
+    run_sensitivity.py  Experiment 2a: SSLA's settings (refit length, candidates, KDE, prior)
+experiments/uci/
+    run_uci.py       Experiment 3: UCI regression with gap splits
 tests/
     test_mlp.py      finite-difference checks of all derivatives
     test_methods.py  methods against Bayesian linear regression, where the answer is known
+    test_running_example.py  running example against numerical integration
+    test_uci.py      gap splits, standardisation and noise learning for the UCI data
 results/             written by the experiment scripts
 ```
 
@@ -54,7 +67,12 @@ pip install -r requirements.txt
 ```
 python tests/test_mlp.py
 python tests/test_methods.py
-python experiments/blr/run_blr.py                           # Experiment 1 (BLR)
+python tests/test_running_example.py
+python tests/test_uci.py
+python experiments/running_example/run_running_example.py   # running example
+python experiments/blr/run_blr.py                           # Experiment 1a (BLR)
+python experiments/logistic/exp1b_logistic.py               # Experiment 1b (logistic)
+python experiments/logistic/exp1b_plot.py                   # its figure
 python experiments/blr/run_blr.py --plot-only               # redraw its figures
 python experiments/toy/run_toy.py                           # all methods, 10 seeds
 python experiments/toy/run_toy.py --methods plugin laplace  # a subset
@@ -116,15 +134,15 @@ an interrupted run continues where it stopped when started again):
 
 | | Choice | Source |
 |---|---|---|
-| Data sets | boston, concrete, energy, wine, yacht (the smaller ones) | Foong et al., App. D; the large ones are infeasible for SSLA |
+| Data sets | boston, concrete, energy, kin8nm, naval, power, protein, wine, yacht; SSLA only on the four smallest (boston, concrete, energy, yacht) | Foong et al., App. D; SSLA is too slow for the larger ones |
 | Splits | one gap split per input dimension: middle third along that dimension = test set | Foong et al., Sec. 4; ties broken by data order (ours) |
 | Preprocessing | inputs and targets standardised with training statistics | Foong et al., App. D |
 | Network | 1 hidden layer, 50 tanh units | Foong et al. |
 | Prior | N(0, ω²) on every parameter | Foong et al., App. D |
 | Noise | log σ² initialised at −1, learned by maximum likelihood with the MAP; then fixed for all methods | Foong et al., App. D; fixing it afterwards (also in SSLA's refits) is ours |
-| Training | Adam, minibatches of 100 drawn with replacement; grid search ω ∈ {1, 2}, lr ∈ {0.01, 0.001}, epochs ∈ {40, 100, 200, 400} on 10% validation, retrain on all | Foong et al., App. D; selection by validation log-likelihood of the MAP network is ours |
+| Training | Adam, minibatches of 100 drawn with replacement; grid search ω ∈ {1, 2}, lr ∈ {0.01, 0.001}, epochs ∈ {40, 100, 200, 400} on 10% validation, retrain on all | Foong et al., App. D; selection by the validation log-likelihood of linearised Laplace (default, `--select laplace`), following Gal & Ghahramani (2016); `--select plugin` uses the MAP network instead |
 | Methods | plug-in, linearised Laplace, ASSLA, SSLA (no HMC) | Foong et al. ran no HMC on UCI |
 | SSLA refit | 1000 full-batch Adam steps from the MAP, with the selected learning rate | as in the toy problem |
-| Candidates | 121 over ±3 sd of the (standardised) training targets, grid density | as in the toy problem; edge weight reported |
+| Candidates | 121 over ±3 sd of the (standardised) training targets, grid density; 601 on yacht, energy and naval; authors' setting: `--n-candidates 20 --candidate-scale 1.96` | as in the toy problem; edge weight reported as a check |
 | Metrics | coverage of the 50/75/90/95% intervals (fraction of test y inside), held-out log-likelihood in original units, sd, RMSE; mean ± standard error over splits | coverage as in Rodemann et al., Table 4; log-likelihood and standard errors as in Foong et al. |
 | Test subset | optional `--max-test k`: the same random k test points per split for every method | ours, only if SSLA is too slow |
