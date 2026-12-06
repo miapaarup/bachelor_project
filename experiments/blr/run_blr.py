@@ -117,7 +117,7 @@ def run(args):
 # in greyscale and where curves lie on top of each other.
 STYLE = {
     "exact": dict(color="#3C1361", lw=2.0, ls="-"),       # deep purple
-    "SSLA": dict(color="#E91E63", lw=2.0, ls="--"),       # pink
+    "SSLA": dict(color="#BF349F", lw=2.0, ls="--"),       # pink
     "ASSLA": dict(color="#9575CD", lw=2.2, ls=":"),       # lavender
     "plug-in": dict(color="#F48FB1", lw=1.5, ls="-."),    # light pink
 }
